@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Precision Predictor</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #0a0a0a;
+      color: #e0e0e0;
+      padding: 20px;
+      line-height: 1.6;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    
+    .box {
+      background: #141414;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 20px;
+    }
+    
+    .prediction {
+      text-align: center;
+      border-color: #ffd700;
+      background: #1a1a0a;
+    }
+    
+    .prediction-text {
+      font-size: 48px;
+      font-weight: 800;
+      color: #ffd700;
+      margin: 10px 0;
+    }
+    
+    .prediction-number {
+      font-size: 24px;
+      color: #888;
+      margin-bottom: 15px;
+    }
+    
+    .confidence-bar {
+      height: 8px;
+      background: #333;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .confidence-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #c00, #cc0, #0c0);
+      transition: width 0.3s;
+    }
+    
+    h3 {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #666;
+      margin-bottom: 15px;
+      border-bottom: 1px solid #333;
+      padding-bottom: 8px;
+    }
+    
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      margin: 8px 0;
+      font-size: 14px;
+    }
+    
+    .stat-value {
+      font-family: monospace;
+      font-weight: 600;
+    }
+    
+    .method-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid #222;
+      font-size: 13px;
+    }
+    .method-row:last-child { border-bottom: none; }
+    
+    .history-item {
+      padding: 10px;
+      margin: 5px 0;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+    .history-win { background: #0a2a0a; border-left: 3px solid #0c0; }
+    .history-loss { background: #2a0a0a; border-left: 3px solid #c00; }
+    
+    .number-grid {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      gap: 2px;
+      font-size: 11px;
+    }
+    .num-cell {
+      aspect-ratio: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a1a;
+      border-radius: 2px;
+    }
+    .num-hot { background: #c00; color: #fff; }
+    .num-warm { background: #c60; color: #fff; }
+    .num-cool { background: #06c; color: #fff; }
+    .num-cold { background: #1a1a2e; color: #444; }
+    .num-pred { background: #ffd700; color: #000; font-weight: 700; }
+    
+    button {
+      background: #222;
+      color: #0c0;
+      border: 1px solid #0c0;
+      padding: 8px 16px;
+      cursor: pointer;
+      font-size: 12px;
+      margin-right: 8px;
+    }
+    button:hover { background: #0c0; color: #000; }
+    
+    .loading {
+      position: fixed;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: #0a0a0a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 999;
+    }
+    .loading-text { color: #666; font-size: 14px; }
+    
+    .status { font-size: 11px; color: #666; margin-top: 10px; }
+    .status-ok { color: #0c0; }
+    .status-warn { color: #cc0; }
+    .status-err { color: #c00; }
+  </style>
+</head>
+<body>
+  <div id="loading" class="loading"><div class="loading-text">Initializing...</div></div>
+  
+  <div class="container">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+      <div>
+        <h1 style="font-size: 20px; color: #ffd700;">Precision Predictor</h1>
+        <p style="font-size: 11px; color: #666;">Multi-algorithm ensemble with adaptive weighting</p>
+      </div>
+      <div style="text-align: right;">
+        <div style="font-size: 11px; color: #666;">Accuracy</div>
+        <div id="accuracy" style="font-size: 32px; font-weight: 700; color: #ffd700;">0%</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- Left: Prediction -->
+      <div>
+        <div class="box prediction">
+          <div style="font-size: 11px; color: #666; text-transform: uppercase;">Next Prediction</div>
+          <div id="predDisplay" class="prediction-text">--</div>
+          <div id="predNumber" class="prediction-number">#--</div>
+          <div style="margin-bottom: 8px;">
+            <div class="flex justify-between" style="font-size: 11px; color: #666; margin-bottom: 4px;">
+              <span>Confidence</span>
+              <span id="confText">--%</span>
+            </div>
+            <div class="confidence-bar">
+              <div id="confBar" class="confidence-fill" style="width: 0%"></div>
+            </div>
+          </div>
+          <div id="targetIssue" style="font-size: 11px; color: #666;">Target: Issue #--</div>
+        </div>
+
+        <div class="box" style="margin-top: 15px;">
+          <h3>Performance</h3>
+          <div class="stat-row">
+            <span>Correct</span>
+            <span id="statWins" class="stat-value" style="color: #0c0;">0</span>
+          </div>
+          <div class="stat-row">
+            <span>Wrong</span>
+            <span id="statLosses" class="stat-value" style="color: #c00;">0</span>
+          </div>
+          <div class="stat-row">
+            <span>Streak</span>
+            <span id="statStreak" class="stat-value" style="color: #ffd700;">0</span>
+          </div>
+          <div class="stat-row">
+            <span>Total</span>
+            <span id="statTotal" class="stat-value">0</span>
+          </div>
+          <div style="margin-top: 15px;">
+            <button onclick="exportData()">Export</button>
+            <button onclick="document.getElementById('fileInput').click()">Import</button>
+            <input type="file" id="fileInput" style="display: none;" accept=".json" onchange="importData(this)">
+          </div>
+          <div id="saveStatus" class="status">Auto-save enabled</div>
+        </div>
+      </div>
+
+      <!-- Middle: Algorithms -->
+      <div>
+        <div class="box">
+          <h3>Algorithm Predictions</h3>
+          <div id="algoList">
+            <!-- Populated by JS -->
+          </div>
+        </div>
+
+        <div class="box" style="margin-top: 15px;">
+          <h3>Live Data</h3>
+          <div class="stat-row">
+            <span>Latest Issue</span>
+            <span id="liveIssue" class="stat-value">--</span>
+          </div>
+          <div class="stat-row">
+            <span>Latest Number</span>
+            <span id="liveNumber" class="stat-value" style="color: #ffd700; font-size: 18px;">--</span>
+          </div>
+          <div class="stat-row">
+            <span>Result</span>
+            <span id="liveResult" class="stat-value">--</span>
+          </div>
+          <div class="stat-row">
+            <span>Next Draw</span>
+            <span id="countdown" class="stat-value" style="color: #ffd700;">--:--</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: History & Heatmap -->
+      <div>
+        <div class="box">
+          <h3>Number Frequency (1-80)</h3>
+          <div id="heatmap" class="number-grid"></div>
+        </div>
+
+        <div class="box" style="margin-top: 15px; max-height: 400px; overflow-y: auto;">
+          <h3>Prediction History</h3>
+          <div id="historyList">
+            <div style="color: #444; text-align: center; padding: 20px;">Loading...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'https://manage.im2015.com/api/game/guess_odd?limit=50&type=24';
+    const STORAGE_KEY = 'precision_predictor_v1';
+    
+    let state = {
+      stats: { wins: 0, losses: 0, streak: 0, total: 0 },
+      history: [],
+      weights: {},
+      lastPrediction: null
+    };
+
+    // 15 Core Algorithms - No animation, pure logic
+    const ALGORITHMS = [
+      { name: 'Markov-1st', fn: markov1 },
+      { name: 'Markov-2nd', fn: markov2 },
+      { name: 'Run-Length', fn: runLength },
+      { name: 'Streak-Break', fn: streakBreak },
+      { name: 'Entropy', fn: entropy },
+      { name: 'Auto-Lag-1', fn: auto1 },
+      { name: 'Auto-Lag-2', fn: auto2 },
+      { name: 'Auto-Lag-3', fn: auto3 },
+      { name: 'Frequency', fn: frequency },
+      { name: 'Bayesian', fn: bayesian },
+      { name: 'Momentum', fn: momentum },
+      { name: 'Pattern-3', fn: pattern3 },
+      { name: 'Pattern-4', fn: pattern4 },
+      { name: 'Recency', fn: recency },
+      { name: 'Contrarian', fn: contrarian }
+    ];
+
+    // Initialize weights
+    ALGORITHMS.forEach(a => state.weights[a.name] = 1);
+
+    // Algorithm implementations
+    function markov1(parity) {
+      if (parity.length < 2) return { pred: 0, conf: 50 };
+      const trans = [[0,0],[0,0]];
+      for (let i = 0; i < parity.length - 1; i++) {
+        trans[parity[i]][parity[i+1]]++;
+      }
+      const last = parity[0];
+      const total = trans[last][0] + trans[last][1] || 1;
+      const pOdd = trans[last][1] / total;
+      return { pred: pOdd > 0.5 ? 1 : 0, conf: Math.abs(pOdd - 0.5) * 200 };
+    }
+
+    function markov2(parity) {
+      if (parity.length < 3) return markov1(parity);
+      const states = {};
+      for (let i = 0; i < parity.length - 2; i++) {
+        const k = `${parity[i]}_${parity[i+1]}`;
+        states[k] = states[k] || [0,0];
+        states[k][parity[i+2]]++;
+      }
+      const k = `${parity[0]}_${parity[1]}`;
+      const s = states[k] || [1,1];
+      const pOdd = s[1] / (s[0] + s[1]);
+      return { pred: pOdd > 0.5 ? 1 : 0, conf: Math.abs(pOdd - 0.5) * 200 };
+    }
+
+    function runLength(parity) {
+      let current = 1;
+      for (let i = 1; i < parity.length && parity[i] === parity[0]; i++) current++;
+      const breakProb = 1 - Math.exp(-current / 3);
+      return { pred: breakProb > 0.5 ? 1 - parity[0] : parity[0], conf: Math.abs(breakProb - 0.5) * 200 };
+    }
+
+    function streakBreak(parity) {
+      const recent = parity.slice(0, 4);
+      const allSame = recent.every(p => p === recent[0]);
+      return { pred: allSame ? 1 - recent[0] : recent[0], conf: allSame ? 80 : 55 };
+    }
+
+    function entropy(parity) {
+      const w = parity.slice(0, 20);
+      const p = w.filter(x => x).length / w.length;
+      if (p === 0 || p === 1) return { pred: p ? 1 : 0, conf: 90 };
+      const e = -(p * Math.log2(p) + (1-p) * Math.log2(1-p));
+      const pred = p > 0.5 ? 1 : 0;
+      return { pred, conf: 50 + (1-e) * 50 };
+    }
+
+    function auto1(parity) { return autoLag(parity, 1); }
+    function auto2(parity) { return autoLag(parity, 2); }
+    function auto3(parity) { return autoLag(parity, 3); }
+
+    function autoLag(parity, lag) {
+      if (parity.length <= lag) return { pred: 0, conf: 50 };
+      let m = 0;
+      for (let i = 0; i < parity.length - lag; i++) {
+        if (parity[i] === parity[i + lag]) m++;
+      }
+      const c = m / (parity.length - lag);
+      return { pred: parity[lag] || parity[0], conf: Math.abs(c - 0.5) * 200 };
+    }
+
+    function frequency(parity) {
+      const odd = parity.filter(p => p).length;
+      const pOdd = odd / parity.length;
+      return { pred: pOdd > 0.5 ? 1 : 0, conf: Math.abs(pOdd - 0.5) * 200 };
+    }
+
+    function bayesian(parity) {
+      let p = 0.5;
+      for (let i = 0; i < Math.min(10, parity.length); i++) {
+        const like = parity[i] ? 0.6 : 0.4;
+        p = (p * like) / (p * like + (1-p) * (1-like));
+      }
+      return { pred: p > 0.5 ? 1 : 0, conf: Math.abs(p - 0.5) * 200 };
+    }
+
+    function momentum(parity) {
+      const early = parity.slice(0, 5).filter(p => p).length / 5;
+      const late = parity.slice(5, 10).filter(p => p).length / 5;
+      const shift = late - early;
+      return { pred: shift > 0 ? 1 : 0, conf: 50 + Math.abs(shift) * 100 };
+    }
+
+    function pattern3(parity) { return patternMatch(parity, 3); }
+    function pattern4(parity) { return patternMatch(parity, 4); }
+
+    function patternMatch(parity, len) {
+      if (parity.length < len * 2) return { pred: parity[0], conf: 50 };
+      const recent = parity.slice(0, len).join(',');
+      let matches = 0, oddNext = 0;
+      for (let i = len; i < parity.length - len; i++) {
+        if (parity.slice(i, i + len).join(',') === recent) {
+          matches++;
+          if (parity[i - 1]) oddNext++;
+        }
+      }
+      if (!matches) return { pred: parity[0], conf: 50 };
+      const pOdd = oddNext / matches;
+      return { pred: pOdd > 0.5 ? 1 : 0, conf: Math.min(90, 50 + matches * 5) };
+    }
+
+    function recency(parity) {
+      let score = 0, weight = 0;
+      for (let i = 0; i < Math.min(10, parity.length); i++) {
+        const w = 10 - i;
+        score += parity[i] * w;
+        weight += w;
+      }
+      const pOdd = score / weight;
+      return { pred: pOdd > 0.5 ? 1 : 0, conf: Math.abs(pOdd - 0.5) * 200 };
+    }
+
+    function contrarian(parity) {
+      const recent = parity.slice(0, 3);
+      return { pred: recent.filter(p => p).length >= 2 ? 0 : 1, conf: 60 };
+    }
+
+    // Ensemble prediction
+    function ensemblePredict(numbers) {
+      const parity = numbers.map(n => n % 2);
+      const results = ALGORITHMS.map(a => ({
+        name: a.name,
+        result: a.fn(parity)
+      }));
+
+      let oddScore = 0, evenScore = 0;
+      results.forEach(r => {
+        const w = state.weights[r.name] * (r.result.conf / 100);
+        if (r.result.pred) oddScore += w;
+        else evenScore += w;
+      });
+
+      const finalPred = oddScore > evenScore ? 1 : 0;
+      const confidence = Math.round(Math.abs(oddScore - evenScore) / (oddScore + evenScore || 1) * 100);
+      
+      // Predict number
+      const avg = numbers.slice(0, 10).reduce((a,b) => a+b, 0) / 10;
+      let predNum = Math.round(avg + (Math.random() - 0.5) * 8);
+      if (predNum % 2 !== finalPred) predNum += finalPred ? 1 : -1;
+      predNum = Math.max(1, Math.min(80, predNum));
+
+      return {
+        parity: finalPred,
+        number: predNum,
+        confidence: Math.min(95, confidence),
+        results: results
+      };
+    }
+
+    // Storage
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) Object.assign(state, JSON.parse(saved));
+      } catch (e) {}
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        document.getElementById('saveStatus').textContent = 'Saved: ' + new Date().toLocaleTimeString();
+        document.getElementById('saveStatus').className = 'status status-ok';
+      } catch (e) {
+        document.getElementById('saveStatus').textContent = 'Save failed';
+        document.getElementById('saveStatus').className = 'status status-err';
+      }
+    }
+
+    function exportData() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `predictor-${Date.now()}.json`;
+      a.click();
+    }
+
+    function importData(input) {
+      const file = input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try {
+          Object.assign(state, JSON.parse(e.target.result));
+          saveState();
+          updateUI();
+        } catch (err) {
+          alert('Invalid file');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // Update weights based on results
+    function updateWeights(actual) {
+      const last = state.history[state.history.length - 1];
+      if (!last || !last.votes) return;
+      
+      Object.entries(last.votes).forEach(([name, pred]) => {
+        if (pred === actual) {
+          state.weights[name] = Math.min(3, state.weights[name] * 1.05);
+        } else {
+          state.weights[name] = Math.max(0.3, state.weights[name] * 0.95);
+        }
+      });
+    }
+
+    // Main update
+    async function fetchData() {
+      try {
+        const res = await fetch(API_URL);
+        const json = await res.json();
+        if (json.status !== 200 || !json.data) return null;
+        
+        return {
+          numbers: json.data.map(d => parseInt(d.number)).filter(n => !isNaN(n) && n >= 1 && n <= 80),
+          latest: {
+            serial: json.data[0].serial,
+            number: parseInt(json.data[0].number),
+            parity: json.data[0].result_value === 1 ? 'ODD' : 'EVEN'
+          }
+        };
+      } catch (e) { return null; }
+    }
+
+    let lastSerial = null;
+    let nextDraw = null;
+
+    async function update() {
+      const data = await fetchData();
+      if (!data) {
+        document.getElementById('saveStatus').textContent = 'API error';
+        document.getElementById('saveStatus').className = 'status status-err';
+        return;
+      }
+
+      const { numbers, latest } = data;
+
+      // Check result
+      const hasNew = lastSerial && latest.serial !== lastSerial;
+      if (hasNew && state.lastPrediction) {
+        const actual = latest.parity === 'ODD' ? 1 : 0;
+        const correct = state.lastPrediction.parity === actual;
+        
+        if (correct) {
+          state.stats.wins++;
+          state.stats.streak++;
+        } else {
+          state.stats.losses++;
+          state.stats.streak = 0;
+        }
+        state.stats.total++;
+        
+        updateWeights(actual);
+        
+        state.history.push({
+          serial: latest.serial,
+          prediction: state.lastPrediction.parity ? 'ODD' : 'EVEN',
+          predNumber: state.lastPrediction.number,
+          actual: latest.number,
+          actualParity: latest.parity,
+          confidence: state.lastPrediction.confidence,
+          votes: state.lastPrediction.results.reduce((a,r) => ({...a, [r.name]: r.result.pred}), {}),
+          correct: correct
+        });
+        
+        if (state.history.length > 100) state.history = state.history.slice(-100);
+        saveState();
+        state.lastPrediction = null;
+      }
+
+      // Update live data
+      document.getElementById('liveIssue').textContent = '#' + latest.serial;
+      document.getElementById('liveNumber').textContent = latest.number;
+      document.getElementById('liveResult').textContent = latest.parity;
+      document.getElementById('liveResult').style.color = latest.parity === 'ODD' ? '#f0f' : '#0c0';
+
+      // Make prediction
+      if (!state.lastPrediction || hasNew) {
+        const pred = ensemblePredict(numbers);
+        state.lastPrediction = pred;
+        nextDraw = Date.now() + 120000;
+
+        document.getElementById('predDisplay').textContent = pred.parity ? 'ODD' : 'EVEN';
+        document.getElementById('predDisplay').style.color = pred.parity ? '#f0f' : '#0c0';
+        document.getElementById('predNumber').textContent = '#' + pred.number;
+        document.getElementById('confText').textContent = pred.confidence + '%';
+        document.getElementById('confBar').style.width = pred.confidence + '%';
+        document.getElementById('targetIssue').textContent = 'Target: Issue #' + (parseInt(latest.serial) + 1);
+
+        // Algorithm list
+        const algoDiv = document.getElementById('algoList');
+        algoDiv.innerHTML = '';
+        pred.results.forEach(r => {
+          const div = document.createElement('div');
+          div.className = 'method-row';
+          div.innerHTML = `
+            <span style="color: #888;">${r.name}</span>
+            <span>
+              <span style="color: ${r.result.pred ? '#f0f' : '#0c0'}; font-weight: 600;">
+                ${r.result.pred ? 'ODD' : 'EVEN'}
+              </span>
+              <span style="color: #666; font-size: 11px; margin-left: 8px;">
+                ${Math.round(r.result.conf)}%
+              </span>
+            </span>
+          `;
+          algoDiv.appendChild(div);
+        });
+
+        // Heatmap
+        const freq = {};
+        numbers.forEach(n => freq[n] = (freq[n] || 0) + 1);
+        const maxF = Math.max(...Object.values(freq), 1);
+        
+        const heatmap = document.getElementById('heatmap');
+        heatmap.innerHTML = '';
+        for (let i = 1; i <= 80; i++) {
+          const cell = document.createElement('div');
+          cell.className = 'num-cell';
+          cell.textContent = i;
+          
+          const f = freq[i] || 0;
+          const r = f / maxF;
+          
+          if (i === pred.number) cell.classList.add('num-pred');
+          else if (r > 0.5) cell.classList.add('num-hot');
+          else if (r > 0.25) cell.classList.add('num-warm');
+          else if (r > 0.1) cell.classList.add('num-cool');
+          else cell.classList.add('num-cold');
+          
+          heatmap.appendChild(cell);
+        }
+      }
+
+      updateUI();
+      lastSerial = latest.serial;
+    }
+
+    function updateUI() {
+      // Stats
+      document.getElementById('statWins').textContent = state.stats.wins;
+      document.getElementById('statLosses').textContent = state.stats.losses;
+      document.getElementById('statStreak').textContent = state.stats.streak;
+      document.getElementById('statTotal').textContent = state.stats.total;
+      
+      const acc = state.stats.total ? Math.round(state.stats.wins / state.stats.total * 100) : 0;
+      document.getElementById('accuracy').textContent = acc + '%';
+      document.getElementById('accuracy').style.color = acc >= 55 ? '#0c0' : acc >= 50 ? '#ffd700' : '#c00';
+
+      // History
+      const histDiv = document.getElementById('historyList');
+      if (state.history.length === 0) {
+        histDiv.innerHTML = '<div style="color: #444; text-align: center;">No predictions yet</div>';
+      } else {
+        histDiv.innerHTML = '';
+        [...state.history].reverse().slice(0, 20).forEach(h => {
+          const div = document.createElement('div');
+          div.className = 'history-item ' + (h.correct ? 'history-win' : 'history-loss');
+          div.innerHTML = `
+            <div style="display: flex; justify-content: space-between;">
+              <span style="color: #0ff; font-weight: 600;">#${h.serial}</span>
+              <span style="color: ${h.correct ? '#0c0' : '#c00'};">${h.correct ? '✓' : '✗'}</span>
+            </div>
+            <div style="color: #888; margin-top: 4px;">
+              ${h.prediction} #${h.predNumber} → ${h.actual} ${h.actualParity}
+            </div>
+            <div style="color: #666; font-size: 11px; margin-top: 2px;">
+              Confidence: ${h.confidence}%
+            </div>
+          `;
+          histDiv.appendChild(div);
+        });
+      }
+    }
+
+    function updateCountdown() {
+      if (!nextDraw) return;
+      const rem = nextDraw - Date.now();
+      if (rem > 0) {
+        const m = Math.floor(rem / 60000);
+        const s = Math.floor((rem % 60000) / 1000);
+        document.getElementById('countdown').textContent = 
+          `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+      } else {
+        document.getElementById('countdown').textContent = '00:00';
+      }
+    }
+
+    // Init
+    async function init() {
+      loadState();
+      await update();
+      document.getElementById('loading').style.display = 'none';
+      setInterval(update, 10000);
+      setInterval(updateCountdown, 1000);
+      setInterval(saveState, 30000);
+    }
+
+    init();
+  </script>
+</body>
+</html>
